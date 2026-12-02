@@ -22,7 +22,32 @@ varsayımlarla yazıldı; herhangi biri değişirse ilgili yer belirtildi.
   ekranında. Uzun süren işler gelince (SSL, Faz 4) SSE eklenecek.
 * **Kullanıcı askıya alma:** şemada `suspended` alanı var ve ajan askıdaki
   kullanıcının girişini reddediyor; arayüz düğmesi sonraki fazda.
-* **package.update** her kullanıcının havuzunu yeniden yazar ama kullanıcı
-  başına kilidi almaz, paket kilidini alır. Aynı anda aynı kullanıcı için
-  başka bir iş çalışırsa sıralama garanti değil; Faz 2'de iş kuyruğuyla
-  birleştirilecek.
+* ~~package.update kullanıcı başına kilidi almıyor~~: Faz 2'de iş motoru
+  birden çok kilit anahtarı aldı (sıralı, kilitlenme olmaz); package.update
+  artık etkilediği her kullanıcının kilidini de tutuyor.
+
+## Faz 2 varsayımları
+
+| Konu | Varsayım | Kodu etkileyen yer |
+| --- | --- | --- |
+| Takma ad sınırı | `max_aliases` **site başına** (HestiaCP'deki gibi), kullanıcı toplamı değil. Otomatik `www.` de sayılır; yer yoksa eklenmez. | `store.InsertSite`, `ops.opSiteCreate` |
+| Site dizininin sahibi | `~/web/<alan>` root:k 751; kullanıcı yalnız `public_html` ve `private` içine yazar. HestiaCP'de bu dizin kullanıcınındır; burada root bıraktık ki kullanıcı `public_html`'i sembolik bağla değiştiremesin. | `ops/sites.go` |
+| Dizin seti | `public_html`, `private`, `logs`. `cgi-bin`, `document_errors`, `stats` yok. | `ops/sites.go` |
+| Site silme | Dosyalar da silinir (geri dönüş yok; arayüz ayrıca onay ister). Yedek Faz 6. | `opSiteDelete` |
+| IP | Tüm siteler `*:80` (ve açıksa `[::]:80`) dinler; site başına IP şemada var, arayüzü yok. `listen_ipv6 = false` IPv6'sı kapalı çekirdekler için. | `hoskia.toml`, vhost şablonu |
+| Kullanıcıya özel nginx ayarı ve "varsa dahil et" parçaları | Yok. HTTPS/HSTS parçaları Faz 4'te vhost yeniden üretilerek eklenecek. | vhost şablonu |
+| Joker alan adı (`*.ornek.com`) | Reddedilir (DNS-01 gerektirir). | `validate.Domain` |
+| Varsayılan sunucu | Bilinmeyen Host başlığına nginx 444 döner; kurulum Ubuntu'nun `sites-enabled/default` bağını kaldırır. | `packaging/nginx/hoskia.conf`, `install.sh` |
+| Log döndürme | `/etc/logrotate.d/hoskia-nginx`, haftalık, 8 kopya, `copytruncate` (sahiplik root:k korunur). | `packaging/logrotate` |
+
+## Faz 2'de bilerek ertelenenler
+
+* **Site askıya alma** (şemada `suspended` var), **site başına IP** ve
+  **site başına PHP sürümü** arayüzü.
+* **Disk kullanımı** gösterimi (Faz 5, kota ile birlikte).
+* **Reload hatası bildirimi:** kuyruktaki reload `nginx -t`'den geçmiş bir
+  yapılandırmayı yükler; yine de başarısız olursa (nginx durmuşsa) yalnız
+  ajan günlüğüne yazılıyor, arayüzde görünmüyor.
+* package.update, kullanıcı listesini kilitleri almadan önce okur; tam o
+  anda aynı pakete yeni kullanıcı açılırsa o kullanıcının havuzu eski
+  değerle kalabilir (bir sonraki paket değişikliğinde düzelir).

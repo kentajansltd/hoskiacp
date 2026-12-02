@@ -12,6 +12,7 @@ import (
 	"os/user"
 	"strconv"
 	"syscall"
+	"time"
 
 	"github.com/kentajansltd/hoskiacp/internal/agent/ops"
 	"github.com/kentajansltd/hoskiacp/internal/agent/server"
@@ -70,12 +71,13 @@ func run(log *slog.Logger, cfgPath string, dryRun bool, socket, stateDB string, 
 		}
 	}
 
-	var sys system.System = system.NewLinux()
+	var sys system.System = system.NewLinux(cfg.HomeBase)
 	if dryRun {
 		log.Warn("DRY RUN: system changes are simulated in memory")
 		sys = system.NewFake()
 	}
-	svc := ops.NewService(st, sys, ops.Config{PHPVersion: cfg.PHPVersion, HomeBase: cfg.HomeBase}, log)
+	svc := ops.NewService(st, sys, ops.Config{PHPVersion: cfg.PHPVersion, HomeBase: cfg.HomeBase, NoIPv6: !cfg.ListenIPv6, ReloadDelay: 500 * time.Millisecond}, log)
+	defer svc.Close() // runs a queued nginx reload before exiting
 
 	srv := &server.Server{Service: svc, Log: log, AllowedUIDs: map[int]bool{}, SocketGID: -1}
 	if u, err := user.Lookup(cfg.WebUser); err == nil {

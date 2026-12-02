@@ -6,9 +6,12 @@ package validate
 import (
 	"errors"
 	"fmt"
+	"net"
 	"regexp"
 	"strings"
 	"unicode"
+
+	"golang.org/x/net/idna"
 )
 
 var (
@@ -127,4 +130,64 @@ func TemplateSafe(v string) error {
 		return fmt.Errorf("şablon için güvenli olmayan değer %q", v)
 	}
 	return nil
+}
+
+var domainLabelRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// idnaProfile converts Unicode names (e.g. "çiçek.com.tr") to punycode and
+// applies the IDNA2008 lookup rules.
+var idnaProfile = idna.New(idna.MapForLookup(), idna.Transitional(false), idna.BidiRule())
+
+// reservedDomains can never be served as a customer site.
+var reservedDomains = map[string]bool{"localhost": true, "localdomain": true}
+
+// Domain normalises a site or alias domain and checks it. The result is the
+// lowercase ASCII (punycode) form that the panel stores and writes to nginx.
+func Domain(in string) (string, error) {
+	s := strings.TrimSuffix(strings.TrimSpace(in), ".")
+	if s == "" {
+		return "", errors.New("alan adı boş olamaz")
+	}
+	if net.ParseIP(strings.Trim(s, "[]")) != nil {
+		return "", errors.New("alan adı yerine IP adresi verilemez")
+	}
+	if strings.ContainsAny(s, "*/\\:@ \t;{}\"'`$#") {
+		return "", fmt.Errorf("alan adında geçersiz karakter: %q", in)
+	}
+	ascii, err := idnaProfile.ToASCII(s)
+	if err != nil {
+		return "", fmt.Errorf("geçersiz alan adı %q: %v", in, err)
+	}
+	ascii = strings.ToLower(ascii)
+	if len(ascii) > 253 {
+		return "", errors.New("alan adı en çok 253 karakter olabilir")
+	}
+	labels := strings.Split(ascii, ".")
+	if len(labels) < 2 {
+		return "", fmt.Errorf("%q tam bir alan adı değil (ör. ornek.com)", in)
+	}
+	for _, l := range labels {
+		if !domainLabelRe.MatchString(l) {
+			return "", fmt.Errorf("geçersiz alan adı parçası %q", l)
+		}
+	}
+	tld := labels[len(labels)-1]
+	if strings.Trim(tld, "0123456789") == "" {
+		return "", errors.New("alan adının uzantısı yalnız rakam olamaz")
+	}
+	if reservedDomains[tld] || reservedDomains[ascii] {
+		return "", fmt.Errorf("%q ayrılmış bir ad", ascii)
+	}
+	return ascii, nil
+}
+
+// ParentDomains returns the parent names of d, nearest first, without the
+// top-level label: "a.b.example.com" gives "b.example.com", "example.com".
+func ParentDomains(d string) []string {
+	labels := strings.Split(d, ".")
+	var out []string
+	for i := 1; i < len(labels)-1; i++ {
+		out = append(out, strings.Join(labels[i:], "."))
+	}
+	return out
 }

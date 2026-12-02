@@ -28,11 +28,22 @@ type System interface {
 	AddToGroup(ctx context.Context, user, group string) error
 
 	// Mkdir creates exactly one directory (it must not exist yet) and sets
-	// owner and mode without following symlinks.
+	// owner and mode. No component of path may be a symlink.
 	Mkdir(path string, mode os.FileMode, uid, gid int) error
-	// RemoveTree deletes a directory tree. Implementations refuse paths
-	// outside the allowed roots.
+	// CreateFile creates a new file (it must not exist yet) with the given
+	// content, owner and mode. No component of path may be a symlink.
+	CreateFile(path string, data []byte, mode os.FileMode, uid, gid int) error
+	// Chown sets owner and mode of an existing file or directory without
+	// following symlinks.
+	Chown(path string, mode os.FileMode, uid, gid int) error
+	// Symlink creates path as a symbolic link to target.
+	Symlink(target, path string) error
+	// RemoveTree deletes a directory tree without following symlinks.
+	// Implementations refuse paths outside the allowed roots.
 	RemoveTree(path string) error
+	// GrantTraverse gives user search (x) permission on a directory via a
+	// POSIX ACL, so nginx can reach site roots inside a 710 home.
+	GrantTraverse(ctx context.Context, path, user string) error
 	Exists(path string) (bool, error)
 	ReadFile(path string) ([]byte, error)
 	// WriteFileAtomic writes a root-owned file via a temp file + rename.
@@ -41,15 +52,28 @@ type System interface {
 
 	PHPFPMTest(ctx context.Context, version string) error
 	PHPFPMReload(ctx context.Context, version string) error
+
+	NginxTest(ctx context.Context) error
+	NginxReload(ctx context.Context) error
 }
 
 // Linux is the real implementation.
 type Linux struct {
-	// AllowedTreeRoots limits RemoveTree. Defaults to /home.
+	// AllowedTreeRoots limits RemoveTree: the tree's parent directory must
+	// match one of these patterns (path.Match syntax).
 	AllowedTreeRoots []string
 }
 
-func NewLinux() *Linux { return &Linux{AllowedTreeRoots: []string{"/home"}} }
+// NewLinux returns the real system for homes under homeBase ("/home").
+func NewLinux(homeBase string) *Linux {
+	return &Linux{AllowedTreeRoots: TreeRoots(homeBase)}
+}
+
+// TreeRoots are the parents RemoveTree may delete under: user homes and
+// site directories.
+func TreeRoots(homeBase string) []string {
+	return []string{homeBase, homeBase + "/*/web"}
+}
 
 func run(ctx context.Context, name string, args ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -157,42 +181,43 @@ func (l *Linux) AddToGroup(ctx context.Context, u, group string) error {
 }
 
 func (l *Linux) Mkdir(path string, mode os.FileMode, uid, gid int) error {
-	if err := os.Mkdir(path, 0o700); err != nil {
-		return err
-	}
-	// Lchown never follows a symlink; the directory was just created by
-	// root, so nothing can have swapped it yet, but stay strict anyway.
-	if err := os.Lchown(path, uid, gid); err != nil {
-		return err
-	}
-	return os.Chmod(path, mode)
+	return safeMkdir(path, mode, uid, gid)
 }
+
+func (l *Linux) CreateFile(path string, data []byte, mode os.FileMode, uid, gid int) error {
+	return safeCreateFile(path, data, mode, uid, gid)
+}
+
+func (l *Linux) Chown(path string, mode os.FileMode, uid, gid int) error {
+	return safeChown(path, mode, uid, gid)
+}
+
+func (l *Linux) Symlink(target, path string) error { return safeSymlink(target, path) }
 
 func (l *Linux) RemoveTree(path string) error {
 	if err := checkUnder(path, l.AllowedTreeRoots); err != nil {
 		return err
 	}
-	fi, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if fi.Mode()&os.ModeSymlink != 0 {
-		// Never follow a link the user may have planted; drop the link only.
-		return os.Remove(path)
-	}
-	return os.RemoveAll(path)
+	return safeRemoveAll(path)
 }
 
-func checkUnder(path string, roots []string) error {
-	clean := filepath.Clean(path)
-	if clean != path || !filepath.IsAbs(path) {
-		return fmt.Errorf("güvenli olmayan yol %q", path)
+func (l *Linux) GrantTraverse(ctx context.Context, path, user string) error {
+	if err := cleanAbs(path); err != nil {
+		return err
 	}
+	// --physical: never follow a symlink.
+	return run(ctx, "setfacl", "--physical", "--modify", "u:"+user+":--x", "--", path)
+}
+
+// checkUnder accepts path only when its parent directory matches one of
+// the root patterns, e.g. "/home" or "/home/*/web".
+func checkUnder(path string, roots []string) error {
+	if err := cleanAbs(path); err != nil {
+		return err
+	}
+	parent := filepath.Dir(path)
 	for _, r := range roots {
-		if strings.HasPrefix(clean, r+"/") && strings.Count(strings.TrimPrefix(clean, r+"/"), "/") == 0 {
+		if ok, _ := filepath.Match(r, parent); ok && path != parent {
 			return nil
 		}
 	}
@@ -252,6 +277,14 @@ func (l *Linux) PHPFPMTest(ctx context.Context, version string) error {
 
 func (l *Linux) PHPFPMReload(ctx context.Context, version string) error {
 	return run(ctx, "systemctl", "reload", "php"+version+"-fpm")
+}
+
+func (l *Linux) NginxTest(ctx context.Context) error {
+	return run(ctx, "nginx", "-t", "-q")
+}
+
+func (l *Linux) NginxReload(ctx context.Context) error {
+	return run(ctx, "systemctl", "reload", "nginx")
 }
 
 // IsRoot reports whether the process runs as root.

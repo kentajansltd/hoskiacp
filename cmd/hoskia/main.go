@@ -31,6 +31,11 @@ Komutlar:
   user delete    AD
   user password  AD [--password-stdin]
   user package   AD PAKET
+  site list      [--user AD]
+  site create    --user AD --domain ALAN [--alias a.com,b.com] [--no-www]
+  site delete    ALAN
+  site alias add    ALAN TAKMA_AD
+  site alias remove ALAN TAKMA_AD
   package list
   package create --name AD [--sites N --aliases N --dbs N --disk-mb N --php-children N --shell nologin|bash|sh]
   package update --name AD [aynı bayraklar; verilmeyenler mevcut değeri korur]
@@ -116,6 +121,27 @@ func dispatch(args []string) error {
 		case "package":
 			return needN(args, 4, func() error {
 				return jobCall("user.set_package", map[string]string{"name": args[2], "package": args[3]})
+			})
+		}
+	case "site":
+		switch sub {
+		case "list":
+			return siteList(args[2:])
+		case "create":
+			return siteCreate(args[2:])
+		case "delete":
+			return needN(args, 3, func() error { return jobCall("site.delete", map[string]string{"domain": args[2]}) })
+		case "alias":
+			return needN(args, 5, func() error {
+				switch args[2] {
+				case "add":
+					return jobCall("site.alias_add", map[string]string{"domain": args[3], "alias": args[4]})
+				case "remove":
+					return jobCall("site.alias_remove", map[string]string{"domain": args[3], "alias": args[4]})
+				}
+				fmt.Fprint(os.Stderr, usage)
+				os.Exit(2)
+				return nil
 			})
 		}
 	case "package":
@@ -283,6 +309,40 @@ func userList() error {
 		}
 		tw.Flush()
 	})
+}
+
+func siteList(args []string) error {
+	fs := flag.NewFlagSet("site list", flag.ExitOnError)
+	user := fs.String("user", "", "only this user's sites")
+	fs.Parse(args)
+	var sites []store.Site
+	if _, err := call("site.list", map[string]string{"user": *user}, &sites); err != nil {
+		return err
+	}
+	return printOut(sites, func() {
+		tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "ALAN ADI\tKULLANICI\tDURUM\tTAKMA ADLAR")
+		for _, s := range sites {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", s.Domain, s.User, s.Status, dash(strings.Join(s.Aliases, ", ")))
+		}
+		tw.Flush()
+	})
+}
+
+func siteCreate(args []string) error {
+	fs := flag.NewFlagSet("site create", flag.ExitOnError)
+	user := fs.String("user", "", "owner")
+	domain := fs.String("domain", "", "domain")
+	aliases := fs.String("alias", "", "comma separated aliases")
+	noWWW := fs.Bool("no-www", false, "do not add www.<domain>")
+	fs.Parse(args)
+	var list []string
+	for _, a := range strings.Split(*aliases, ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			list = append(list, a)
+		}
+	}
+	return jobCall("site.create", map[string]any{"user": *user, "domain": *domain, "aliases": list, "no_www": *noWWW})
 }
 
 func packageList() error {

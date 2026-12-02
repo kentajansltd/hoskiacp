@@ -75,6 +75,15 @@ func (s *Server) Handler() http.Handler {
 			r.Post("/auth/password", s.handleOwnPassword)
 			r.Get("/packages", s.op("package.list", nil))
 
+			// Sites: users manage their own, admins everybody's. The agent
+			// checks ownership on every call.
+			r.Get("/sites", s.op("site.list", queryArgs("user")))
+			r.Post("/sites", s.op("site.create", bodyArgs))
+			r.Get("/sites/{domain}", s.op("site.get", urlArgs("domain")))
+			r.Delete("/sites/{domain}", s.op("site.delete", urlArgs("domain")))
+			r.Post("/sites/{domain}/aliases", s.op("site.alias_add", bodyWithURL("domain")))
+			r.Delete("/sites/{domain}/aliases/{alias}", s.op("site.alias_remove", urlArgs("domain", "alias")))
+
 			r.Group(func(r chi.Router) {
 				r.Use(s.requireAdmin)
 				r.Post("/packages", s.op("package.create", bodyArgs))
@@ -325,6 +334,45 @@ func bodyWithName(r *http.Request) (any, error) {
 	}
 	m["name"] = chi.URLParam(r, "name")
 	return m, nil
+}
+
+// urlArgs passes the named URL parameters as string arguments.
+func urlArgs(keys ...string) argsFunc {
+	return func(r *http.Request) (any, error) {
+		m := map[string]string{}
+		for _, k := range keys {
+			m[k] = chi.URLParam(r, k)
+		}
+		return m, nil
+	}
+}
+
+// bodyWithURL is the JSON body plus the named URL parameters (which win).
+func bodyWithURL(keys ...string) argsFunc {
+	return func(r *http.Request) (any, error) {
+		v, err := bodyArgs(r)
+		if err != nil {
+			return nil, err
+		}
+		m := v.(map[string]any)
+		for _, k := range keys {
+			m[k] = chi.URLParam(r, k)
+		}
+		return m, nil
+	}
+}
+
+// queryArgs passes the named query parameters as string arguments.
+func queryArgs(keys ...string) argsFunc {
+	return func(r *http.Request) (any, error) {
+		m := map[string]string{}
+		for _, k := range keys {
+			if v := r.URL.Query().Get(k); v != "" {
+				m[k] = v
+			}
+		}
+		return m, nil
+	}
 }
 
 func nameOnly(r *http.Request) (any, error) {

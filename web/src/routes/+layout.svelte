@@ -32,11 +32,15 @@
 			? [
 					['/', 'Özet'],
 					['/users', 'Kullanıcılar'],
+					['/sites', 'Siteler'],
 					['/packages', 'Paketler'],
 					['/jobs', 'İşler'],
 					['/audit', 'Denetim kaydı']
 				]
-			: [['/', 'Özet']]
+			: [
+					['/', 'Özet'],
+					['/sites', 'Siteler']
+				]
 	);
 
 	async function logout() {

@@ -261,3 +261,55 @@ func TestUIAndHeaders(t *testing.T) {
 		t.Fatal("immutable asset not cached")
 	}
 }
+
+func TestSitesAPI(t *testing.T) {
+	e := newTenv(t)
+	a := e.browser()
+	a.login("admin", "GucluSifre123")
+	for _, n := range []string{"ali", "veli"} {
+		if code, out := a.do("POST", "/api/users", map[string]string{"name": n, "email": n + "@example.com", "password": "GucluSifre123"}); code != 200 {
+			t.Fatalf("create %s: %d %v", n, code, out)
+		}
+	}
+	if code, out := a.do("POST", "/api/sites", map[string]any{"user": "veli", "domain": "veli.com"}); code != 200 {
+		t.Fatalf("admin creates site: %d %v", code, out)
+	}
+
+	u := e.browser()
+	u.login("ali", "GucluSifre123")
+	code, out := u.do("POST", "/api/sites", map[string]any{"domain": "ali.com"})
+	if code != 200 || out["data"].(map[string]any)["user"] != "ali" || out["job_id"].(float64) == 0 {
+		t.Fatalf("user creates own site: %d %v", code, out)
+	}
+	if code, _ := u.do("POST", "/api/sites", map[string]any{"domain": "veli.com"}); code != 409 {
+		t.Fatalf("taken domain: %d", code)
+	}
+	code, out = u.do("GET", "/api/sites", nil)
+	if code != 200 || len(out["data"].([]any)) != 1 {
+		t.Fatalf("user list: %d %v", code, out)
+	}
+	if code, _ := u.do("GET", "/api/sites?user=veli", nil); code != 403 {
+		t.Fatalf("user lists other's sites: %d", code)
+	}
+	if code, _ := u.do("DELETE", "/api/sites/veli.com", nil); code != 404 {
+		t.Fatalf("user deletes other's site: %d", code)
+	}
+	code, out = u.do("POST", "/api/sites/ali.com/aliases", map[string]string{"alias": "ali.net", "domain": "veli.com"})
+	if code != 200 {
+		t.Fatalf("alias add: %d %v", code, out)
+	}
+	aliases := out["data"].(map[string]any)["aliases"].([]any)
+	if len(aliases) != 2 || aliases[1] != "ali.net" {
+		t.Fatalf("aliases = %v", aliases)
+	}
+	if code, out := u.do("DELETE", "/api/sites/ali.com/aliases/ali.net", nil); code != 200 {
+		t.Fatalf("alias remove: %d %v", code, out)
+	}
+	code, out = a.do("GET", "/api/sites?user=veli", nil)
+	if code != 200 || len(out["data"].([]any)) != 1 {
+		t.Fatalf("admin filtered list: %d %v", code, out)
+	}
+	if code, _ := u.do("DELETE", "/api/sites/ali.com", nil); code != 200 {
+		t.Fatalf("user deletes own site: %d", code)
+	}
+}

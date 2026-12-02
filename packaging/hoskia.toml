@@ -5,6 +5,9 @@ state_db     = "/var/lib/hoskia/state.db"
 web_user     = "hoskia"
 php_version  = "8.3"
 home_base    = "/home"
+# Site vhosts also listen on [::]:80. Set false if the kernel has IPv6
+# disabled (ipv6.disable=1), otherwise nginx -t fails for every new site.
+listen_ipv6  = true
 
 [web]
 listen      = "127.0.0.1:8083"

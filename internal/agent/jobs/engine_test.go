@@ -103,3 +103,16 @@ func TestInterruptedJobsMarked(t *testing.T) {
 		t.Fatal(j.Status)
 	}
 }
+
+func TestLockOrder(t *testing.T) {
+	got := lockOrder(Job{LockKey: "user:b", Locks: []string{"nginx", "user:a", "user:b", ""}})
+	want := []string{"nginx", "user:a", "user:b"}
+	if len(got) != len(want) {
+		t.Fatalf("%v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("%v", got)
+		}
+	}
+}

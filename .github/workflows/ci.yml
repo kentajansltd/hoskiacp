@@ -17,12 +17,16 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: nginx (vhost şablonu gerçek nginx -t ile test edilir)
+        run: command -v nginx || (sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends nginx-core)
       - name: Build UI
         run: make ui
       - name: Vet
         run: make vet
       - name: Test
         run: go test -race ./...
+        env:
+          HOSKIA_REQUIRE_NGINX: "1"
       - name: Build
         run: make build
       - uses: actions/upload-artifact@v4
