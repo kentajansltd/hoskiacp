@@ -10,7 +10,7 @@ varsayımlarla yazıldı; herhangi biri değişirse ilgili yer belirtildi.
 | Bayi rolü | Faz 6. Şemada `role` yalnız `admin` / `user`. | `internal/store/migrations/0001_init.sql` |
 | Kullanıcı başına farklı PHP sürümü | Yok: kullanıcı başına tek havuz, PHP 8.3. `php_pools.user_id` benzersiz. | `ops.Config.PHPVersion` |
 | DNS ve e-posta | Bu sürümde yok. | - |
-| Lisans | Henüz seçilmedi; depoda LICENSE dosyası yok. Temiz oda ilkesine uyuldu, hiçbir seçenek kapanmadı. | - |
+| Lisans | GPLv3 (depodaki `LICENSE`, depo sahibi ekledi). Kod temiz oda ilkesiyle yazıldı. | `LICENSE` |
 | Yedek hedefi | Faz 6. | - |
 
 ## Faz 1'de bilerek ertelenenler
