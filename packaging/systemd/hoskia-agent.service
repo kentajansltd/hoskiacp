@@ -1,0 +1,30 @@
+[Unit]
+Description=HoskiaCP root agent
+After=network.target
+Before=hoskia-web.service
+
+[Service]
+Type=simple
+User=root
+ExecStart=/opt/hoskia/bin/hoskia-agent --config /etc/hoskia/hoskia.toml
+Restart=on-failure
+RestartSec=2
+# /run/hoskia holds agent.sock (root:hoskia 660); the agent sets the group.
+RuntimeDirectory=hoskia
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=restart
+StateDirectory=hoskia
+StateDirectoryMode=0711
+LogsDirectory=hoskia
+UMask=0077
+# The agent manages users, /home, /etc/php and (later) /etc/nginx, so it
+# cannot use ProtectSystem=strict; keep the rest of the kernel locked.
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictRealtime=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

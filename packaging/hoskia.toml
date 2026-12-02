@@ -1,0 +1,13 @@
+# HoskiaCP configuration. Every value below is the default.
+
+agent_socket = "/run/hoskia/agent.sock"
+state_db     = "/var/lib/hoskia/state.db"
+web_user     = "hoskia"
+php_version  = "8.3"
+home_base    = "/home"
+
+[web]
+listen      = "127.0.0.1:8083"
+panel_port  = 8443
+sessions_db = "/var/lib/hoskia/web/sessions.db"
+trust_proxy = true
