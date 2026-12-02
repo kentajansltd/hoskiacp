@@ -1,0 +1,39 @@
+[Unit]
+Description=HoskiaCP web panel and API
+After=network.target hoskia-agent.service
+Wants=hoskia-agent.service
+
+[Service]
+Type=simple
+User=hoskia
+Group=hoskia
+ExecStart=/opt/hoskia/bin/hoskia-web --config /etc/hoskia/hoskia.toml
+Restart=on-failure
+RestartSec=2
+UMask=0077
+# hoskia-web never touches the system: it may write only its own data.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/hoskia/web
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target
