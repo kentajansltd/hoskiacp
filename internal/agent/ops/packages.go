@@ -152,12 +152,14 @@ func opPackageUpdate(ctx context.Context, s *Service, c *Call, raw json.RawMessa
 		Undo:  func(ctx context.Context) error { return s.State.UpdatePackage(ctx, old) },
 	}}
 	reload := false
+	var locks []string
 	for _, u := range users {
 		if u.PackageID == nil || *u.PackageID != old.ID || u.Role != "user" || u.Status != "active" {
 			continue
 		}
 		u := u
 		reload = true
+		locks = append(locks, "user:"+u.Name)
 		steps = append(steps, s.poolSteps(u.Name, u.ID, u.PHPVersion, next.PHPMaxChildren, old.PHPMaxChildren, false)...)
 		if next.Shell != old.Shell {
 			newShell, _ := validate.Shell(next.Shell)
@@ -173,7 +175,7 @@ func opPackageUpdate(ctx context.Context, s *Service, c *Call, raw json.RawMessa
 		steps = append(steps, s.fpmTestReloadStep(s.Cfg.PHPVersion))
 	}
 
-	jobID, err := s.runJob(ctx, c, jobs.Job{Kind: "package.update", Target: a.Name, LockKey: "package:" + a.Name, Steps: steps})
+	jobID, err := s.runJob(ctx, c, jobs.Job{Kind: "package.update", Target: a.Name, LockKey: "package:" + a.Name, Locks: locks, Steps: steps})
 	if err != nil {
 		return nil, jobID, err
 	}

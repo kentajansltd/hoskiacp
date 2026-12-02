@@ -27,6 +27,9 @@ type Config struct {
 	PHPVersion string `toml:"php_version"`
 	// HomeBase is where user homes live.
 	HomeBase string `toml:"home_base"`
+	// ListenIPv6 adds "listen [::]:80" to site vhosts. Turn it off on
+	// servers booted with IPv6 disabled, where nginx -t would fail.
+	ListenIPv6 bool `toml:"listen_ipv6"`
 
 	Web WebConfig `toml:"web"`
 }
@@ -55,6 +58,7 @@ func Default() Config {
 		WebUser:     "hoskia",
 		PHPVersion:  "8.3",
 		HomeBase:    "/home",
+		ListenIPv6:  true,
 		Web: WebConfig{
 			Listen:     "127.0.0.1:8083",
 			PanelPort:  8443,

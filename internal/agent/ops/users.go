@@ -297,6 +297,10 @@ func opUserDelete(ctx context.Context, s *Service, c *Call, raw json.RawMessage)
 		return map[string]bool{"deleted": true}, jobID, nil
 	}
 
+	sites, err := s.State.ListSites(ctx, u.Name)
+	if err != nil {
+		return nil, 0, err
+	}
 	prevStatus := u.Status
 	home := s.Cfg.home(u.Name)
 	steps := []jobs.Step{{
@@ -304,6 +308,15 @@ func opUserDelete(ctx context.Context, s *Service, c *Call, raw json.RawMessage)
 		Apply: func(ctx context.Context) error { return s.State.SetUserStatus(ctx, u.Name, "deleting") },
 		Undo:  func(ctx context.Context) error { return s.State.SetUserStatus(ctx, u.Name, prevStatus) },
 	}}
+	// The user's sites go first: their vhosts point at the pool socket.
+	var locks []string
+	if len(sites) > 0 {
+		locks = []string{nginxLock}
+		for _, site := range sites {
+			steps = append(steps, s.vhostRemoveStep(site.Domain))
+		}
+		steps = append(steps, s.nginxTestStep())
+	}
 	steps = append(steps, s.poolRemoveSteps(u)...)
 	steps = append(steps, s.fpmTestReloadStep(u.PHPVersion))
 	// Everything below is irreversible, so it runs last.
@@ -317,6 +330,14 @@ func opUserDelete(ctx context.Context, s *Service, c *Call, raw json.RawMessage)
 				return s.Sys.DeleteUser(ctx, u.Name)
 			},
 		},
+	)
+	// userdel is the step most likely to fail, so the site cleanup (nginx
+	// reload, log files) waits until it has worked. Site directories go
+	// with the home directory, site rows with the user row.
+	if len(sites) > 0 {
+		steps = append(steps, s.siteCleanupSteps(u.Name, sites, false)...)
+	}
+	steps = append(steps,
 		jobs.Step{
 			Name:  "ev dizinini sil",
 			Apply: func(ctx context.Context) error { return s.Sys.RemoveTree(home) },
@@ -326,7 +347,7 @@ func opUserDelete(ctx context.Context, s *Service, c *Call, raw json.RawMessage)
 			Apply: func(ctx context.Context) error { return s.State.DeleteUserRow(ctx, u.Name) },
 		},
 	)
-	jobID, err := s.runJob(ctx, c, jobs.Job{Kind: "user.delete", Target: a.Name, LockKey: "user:" + a.Name, Steps: steps})
+	jobID, err := s.runJob(ctx, c, jobs.Job{Kind: "user.delete", Target: a.Name, LockKey: "user:" + a.Name, Locks: locks, Steps: steps})
 	if err != nil {
 		return nil, jobID, err
 	}

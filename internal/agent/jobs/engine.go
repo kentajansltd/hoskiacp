@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sort"
 	"sync"
 
 	"github.com/kentajansltd/hoskiacp/internal/store"
@@ -30,7 +31,11 @@ type Job struct {
 	// LockKey serialises jobs: only one job per key runs at a time
 	// (one job per panel user, as the design asks).
 	LockKey string
-	Steps   []Step
+	// Locks are further keys held for the whole job, e.g. "nginx" for jobs
+	// that change and test the nginx config, or the users a package change
+	// touches. All keys are taken in sorted order, so jobs cannot deadlock.
+	Locks []string
+	Steps []Step
 }
 
 // Result is what a finished job reports back.
@@ -68,8 +73,8 @@ func (e *Engine) lock(key string) func() {
 // Run executes the job synchronously. The returned error is the step error
 // (after rollback); Result always carries the job id when one was recorded.
 func (e *Engine) Run(ctx context.Context, j Job) (Result, error) {
-	if j.LockKey != "" {
-		defer e.lock(j.LockKey)()
+	for _, k := range lockOrder(j) {
+		defer e.lock(k)()
 	}
 	// Steps keep running even if the client goes away: a half-done job is
 	// worse than a finished one. Undo uses the same detached context.
@@ -116,6 +121,19 @@ func (e *Engine) Run(ctx context.Context, j Job) (Result, error) {
 	}
 	log.Info("job succeeded")
 	return Result{JobID: id, Status: "succeeded"}, nil
+}
+
+func lockOrder(j Job) []string {
+	seen := map[string]bool{}
+	var keys []string
+	for _, k := range append([]string{j.LockKey}, j.Locks...) {
+		if k != "" && !seen[k] {
+			seen[k] = true
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 func (e *Engine) setStep(ctx context.Context, id int64, seq int, name, status, msg string) {

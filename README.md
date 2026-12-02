@@ -10,7 +10,8 @@ kullanıcıya ayrı PHP-FPM havuzu. Go + SQLite + SvelteKit ile, sıfırdan
 | --- | --- | --- |
 | 0 · Temel | ajan iskeleti, soket + UID kontrolü, iş motoru, SQLite migration'ları, kurulum betiği, CI | bu dalda |
 | 1 · Kullanıcılar ve giriş | paketler, kullanıcı oluşturma/silme, kullanıcı başına PHP havuzu, panel girişi ve oturum, admin arayüzü | bu dalda |
-| 2 · Web siteleri | site, takma ad, nginx şablonları | sırada |
+| 2 · Web siteleri | site oluşturma/silme, takma adlar, nginx şablonları, toplu reload kuyruğu, Siteler ekranı | bu dalda |
+| 3 · Veritabanları | MariaDB veritabanı ve kullanıcıları | sırada |
 
 ## Mimari
 
@@ -52,6 +53,39 @@ hoskia CLI (root) ────────────────────�
 6. `php-fpm8.3 -t`, sonra reload; test başarısızsa her şey geri alınır
 7. durum: aktif + denetim kaydı
 
+### Site oluşturma adımları (`site.create`)
+
+Yeni site için yeni PHP havuzu açılmaz; vhost kullanıcının mevcut
+`/run/php/hoskia-<k>.sock` soketine yönlenir ve yalnız nginx yeniden yüklenir.
+
+1. alan adını doğrula: küçük harf, IDN ise punycode, çıplak IP ve joker yok;
+   ad ve takma adlar sunucu genelinde benzersiz (site ve takma ad tabloları
+   birlikte); ana alan adı başka kullanıcıdaysa alt alan adı reddedilir;
+   paket sınırları (site sayısı, site başına takma ad) kayıtla aynı
+   veritabanı işleminde kontrol edilir. `www.<alan>` otomatik eklenir
+   (`no_www` ile kapatılır, paket sınırı doluysa atlanır).
+2. log dosyaları: `/var/log/nginx/hoskia/<alan>.{access,error}.log` root:k 640
+3. dizinler (her yol `/`'dan `O_NOFOLLOW` ile tek tek açılır; yolda sembolik
+   bağ varsa iş durur):
+   * `/home/<k>` üzerine `www-data` için yalnız geçiş (`--x`) ACL'i
+   * `~/web/<alan>` root:k 751 (kullanıcı `public_html`'i başka bir şeyle değiştiremez)
+   * `public_html` k:www-data 750 (karşılama sayfası root tarafından,
+     dizin kullanıcıya verilmeden önce yazılır)
+   * `private` k:k 700, `logs` root:k 750 (log dosyalarına bağlantılar; okunur, silinemez)
+4. vhost: `/etc/nginx/hoskia/sites/<alan>.conf` (root 644)
+5. `nginx -t`; başarısızsa her şey geri alınır, reload yapılmaz
+6. durum: aktif; reload kuyruğa yazılır
+
+Vhost'ta `disable_symlinks if_not_owner` vardır: bir kullanıcı başka
+kullanıcının dosyasına bağlantı koysa bile nginx onu sunmaz. Gizli dosyalar
+(`.env`, `.git`) 404 döner; `/.well-known/acme-challenge/` Faz 4 için ortak
+`/var/lib/hoskia/acme-webroot` dizinine bakar.
+
+**Reload kuyruğu:** nginx yapılandırmasına dokunan her iş global `nginx`
+kilidini alır ve `nginx -t`'yi kendisi çalıştırır (geri alma bu yüzden doğru
+çalışır). Yalnız reload kuyruğa yazılır: 500 ms içinde gelen istekler tek bir
+reload'da birleşir (en çok 5 sn bekler). Ajan dururken bekleyen reload yapılır.
+
 ## Geliştirme
 
 Gereken: Go 1.24+, Node 22.
@@ -88,6 +122,10 @@ ve ilk yöneticiyi sorar. Panel: `https://SUNUCU_IP:8443`.
 
 ```sh
 hoskia user list
+hoskia site create --user ali --domain örnek.com.tr --alias ornek.net
+hoskia site list --user ali
+hoskia site alias add ornek.com.tr ornek.org
+hoskia site delete ornek.com.tr
 hoskia user create --name ali --email ali@example.com --package default
 hoskia package update --name default --php-children 10
 hoskia job list

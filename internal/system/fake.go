@@ -19,6 +19,10 @@ type Fake struct {
 	Groups  map[string]int
 	Dirs    map[string]FakeDir
 	Files   map[string][]byte
+	Meta    map[string]FakeDir // owner and mode of files made by CreateFile/Chown
+	Links   map[string]string
+	ACLs    map[string][]string
+	Roots   []string
 	Calls   []string
 	Fail    map[string]error
 	nextUID int
@@ -42,6 +46,10 @@ func NewFake() *Fake {
 		Groups:  map[string]int{"root": 0, "www-data": 33},
 		Dirs:    map[string]FakeDir{"/home": {Mode: 0o755}},
 		Files:   map[string][]byte{},
+		Meta:    map[string]FakeDir{},
+		Links:   map[string]string{},
+		ACLs:    map[string][]string{},
+		Roots:   TreeRoots("/home"),
 		Fail:    map[string]error{},
 		nextUID: 1001,
 	}
@@ -163,8 +171,13 @@ func (f *Fake) RemoveTree(path string) error {
 	if err := f.call("RemoveTree", path); err != nil {
 		return err
 	}
-	if err := checkUnder(path, []string{"/home"}); err != nil {
+	if err := checkUnder(path, f.Roots); err != nil {
 		return err
+	}
+	for l := range f.Links {
+		if l == path || strings.HasPrefix(l, path+"/") {
+			delete(f.Links, l)
+		}
 	}
 	for d := range f.Dirs {
 		if d == path || strings.HasPrefix(d, path+"/") {
@@ -174,6 +187,7 @@ func (f *Fake) RemoveTree(path string) error {
 	for p := range f.Files {
 		if strings.HasPrefix(p, path+"/") {
 			delete(f.Files, p)
+			delete(f.Meta, p)
 		}
 	}
 	return nil
@@ -184,7 +198,8 @@ func (f *Fake) Exists(path string) (bool, error) {
 	defer f.mu.Unlock()
 	_, d := f.Dirs[path]
 	_, fl := f.Files[path]
-	return d || fl, nil
+	_, l := f.Links[path]
+	return d || fl || l, nil
 }
 
 func (f *Fake) ReadFile(path string) ([]byte, error) {
@@ -214,7 +229,85 @@ func (f *Fake) RemoveFile(path string) error {
 		return err
 	}
 	delete(f.Files, path)
+	delete(f.Meta, path)
+	delete(f.Links, path)
 	return nil
+}
+
+func (f *Fake) CreateFile(path string, data []byte, mode os.FileMode, uid, gid int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("CreateFile", path); err != nil {
+		return err
+	}
+	if _, ok := f.Files[path]; ok {
+		return fmt.Errorf("create %s: file exists", path)
+	}
+	if strings.HasPrefix(path, "/home/") {
+		if _, ok := f.Dirs[filepath.Dir(path)]; !ok {
+			return fmt.Errorf("create %s: parent does not exist", path)
+		}
+	}
+	f.Files[path] = append([]byte(nil), data...)
+	f.Meta[path] = FakeDir{Mode: mode, UID: uid, GID: gid}
+	return nil
+}
+
+func (f *Fake) Chown(path string, mode os.FileMode, uid, gid int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("Chown", path); err != nil {
+		return err
+	}
+	if _, ok := f.Dirs[path]; ok {
+		f.Dirs[path] = FakeDir{Mode: mode, UID: uid, GID: gid}
+		return nil
+	}
+	if _, ok := f.Files[path]; ok {
+		f.Meta[path] = FakeDir{Mode: mode, UID: uid, GID: gid}
+		return nil
+	}
+	return fmt.Errorf("chown %s: no such file", path)
+}
+
+func (f *Fake) Symlink(target, path string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("Symlink", target, path); err != nil {
+		return err
+	}
+	if _, ok := f.Links[path]; ok {
+		return fmt.Errorf("symlink %s: file exists", path)
+	}
+	f.Links[path] = target
+	return nil
+}
+
+func (f *Fake) GrantTraverse(_ context.Context, path, user string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("GrantTraverse", path, user); err != nil {
+		return err
+	}
+	for _, u := range f.ACLs[path] {
+		if u == user {
+			return nil
+		}
+	}
+	f.ACLs[path] = append(f.ACLs[path], user)
+	return nil
+}
+
+func (f *Fake) NginxTest(_ context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.call("NginxTest")
+}
+
+func (f *Fake) NginxReload(_ context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.call("NginxReload")
 }
 
 func (f *Fake) PHPFPMTest(_ context.Context, version string) error {

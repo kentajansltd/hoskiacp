@@ -65,6 +65,9 @@ fi
 say "nginx"
 install -m 0644 "${SRC_DIR}/packaging/nginx/panel.conf" /etc/nginx/hoskia/panel.conf
 install -m 0644 "${SRC_DIR}/packaging/nginx/hoskia.conf" /etc/nginx/conf.d/hoskia.conf
+# Ubuntu's default site also claims default_server on port 80.
+rm -f /etc/nginx/sites-enabled/default
+install -m 0644 "${SRC_DIR}/packaging/logrotate/hoskia-nginx" /etc/logrotate.d/hoskia-nginx
 nginx -t
 systemctl enable --now nginx
 systemctl reload nginx

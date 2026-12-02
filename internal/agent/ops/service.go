@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"time"
 
 	"github.com/kentajansltd/hoskiacp/internal/agent/jobs"
 	"github.com/kentajansltd/hoskiacp/internal/agent/proto"
@@ -19,9 +20,16 @@ import (
 
 // Config holds the host layout the operations use.
 type Config struct {
-	PHPVersion string // default "8.3"
-	HomeBase   string // default "/home"
-	UsersGroup string // default "hoskia-users"
+	PHPVersion    string // default "8.3"
+	HomeBase      string // default "/home"
+	UsersGroup    string // default "hoskia-users"
+	NginxSitesDir string // default "/etc/nginx/hoskia/sites"
+	NginxLogDir   string // default "/var/log/nginx/hoskia"
+	WebServerUser string // nginx worker user, default "www-data"
+	NoIPv6        bool   // leave "listen [::]:80" out of vhosts
+	// ReloadDelay batches nginx reloads (see reloadQueue). 0 reloads at
+	// once, which tests rely on; the agent uses 500ms.
+	ReloadDelay time.Duration
 }
 
 func (c Config) withDefaults() Config {
@@ -34,8 +42,22 @@ func (c Config) withDefaults() Config {
 	if c.UsersGroup == "" {
 		c.UsersGroup = "hoskia-users"
 	}
+	if c.NginxSitesDir == "" {
+		c.NginxSitesDir = "/etc/nginx/hoskia/sites"
+	}
+	if c.NginxLogDir == "" {
+		c.NginxLogDir = "/var/log/nginx/hoskia"
+	}
+	if c.WebServerUser == "" {
+		c.WebServerUser = "www-data"
+	}
 	return c
 }
+
+func (c Config) siteDir(user, domain string) string { return c.home(user) + "/web/" + domain }
+func (c Config) vhostPath(domain string) string     { return c.NginxSitesDir + "/" + domain + ".conf" }
+func (c Config) accessLog(domain string) string     { return c.NginxLogDir + "/" + domain + ".access.log" }
+func (c Config) errorLog(domain string) string      { return c.NginxLogDir + "/" + domain + ".error.log" }
 
 func (c Config) poolPath(version, user string) string {
 	return fmt.Sprintf("/etc/php/%s/fpm/pool.d/hoskia-%s.conf", version, user)
@@ -54,11 +76,17 @@ type Service struct {
 	Sys    system.System
 	Cfg    Config
 	Log    *slog.Logger
+	reload *reloadQueue
 }
 
 func NewService(st *store.State, sys system.System, cfg Config, log *slog.Logger) *Service {
-	return &Service{State: st, Engine: jobs.New(st, log), Sys: sys, Cfg: cfg.withDefaults(), Log: log}
+	cfg = cfg.withDefaults()
+	return &Service{State: st, Engine: jobs.New(st, log), Sys: sys, Cfg: cfg, Log: log,
+		reload: newReloadQueue(sys, log, cfg.ReloadDelay)}
 }
+
+// Close runs any queued nginx reload; call it when the agent stops.
+func (s *Service) Close() { s.reload.Flush() }
 
 // Caller describes who is on the other end of the socket.
 type Caller struct {
